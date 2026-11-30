@@ -39,7 +39,7 @@ type FilterOption struct {
 type filterGroup struct {
 	label   string                    // 面板上这一组的标签文本
 	pick    func(FilterOption) string // 从入参里取这一组的值
-	allowed []string                  // 合法取值；在打开页面之前就能挡掉写错的值
+	allowed []string                  // 首项是新搜索页的默认值
 }
 
 var filterGroups = []filterGroup{
@@ -79,6 +79,7 @@ func splitNoteTypeFilters(pending []pendingFilter) (noteType, panel []pendingFil
 // 在面板里找不到之后才能报错，等于为了说一句"你写错了"先向平台发一次请求。
 func collectFilters(filters []FilterOption) ([]pendingFilter, error) {
 	var pending []pendingFilter
+	selected := make(map[string]string)
 
 	for _, f := range filters {
 		for _, g := range filterGroups {
@@ -90,7 +91,15 @@ func collectFilters(filters []FilterOption) ([]pendingFilter, error) {
 				return nil, fmt.Errorf("%s 不支持 %q，可选：%s",
 					g.label, value, strings.Join(g.allowed, "、"))
 			}
-			pending = append(pending, pendingFilter{group: g.label, option: value})
+			// 每次导航都会打开新的搜索页。模型显式传入默认值时无需打开面板。
+			current, ok := selected[g.label]
+			if !ok {
+				current = g.allowed[0]
+			}
+			if value != current {
+				pending = append(pending, pendingFilter{group: g.label, option: value})
+				selected[g.label] = value
+			}
 		}
 	}
 
