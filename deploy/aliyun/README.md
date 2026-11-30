@@ -63,3 +63,7 @@ docker compose config --quiet && docker compose up -d --no-deps --pull never xia
 ```
 
 恢复后的 Nginx 不再 include 新 snippet，可保留它作为记录。回滚同样不涉及 cookies、二进制或原有鉴权配置；重建容器会使已发临时验证链接失效。
+
+## 小内存 VPS 的浏览器搜索卡顿
+
+在 Linux Compose 服务的 `environment` 中设置 `XHS_DISABLE_THP=1` 并重建该服务，可关闭 MCP 进程及其 Chromium 子进程的透明大页。默认沿用内核配置。在阿里云小内存实例上，搜索时曾观察到持续的磁盘读取和页面回收。可从 `/proc/<应用或浏览器 PID>/status` 核对 `THP_enabled` 为 0，再以原关键词验证返回条数和请求耗时。移除该变量并重建服务即可恢复默认行为。

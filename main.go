@@ -27,6 +27,14 @@ func main() {
 		token = os.Getenv("AUTH_TOKEN")
 	}
 
+	if os.Getenv("XHS_DISABLE_THP") == "1" {
+		if err := disableTransparentHugePages(); err != nil {
+			logrus.Warnf("无法为服务和浏览器关闭透明大页: %v", err)
+		} else {
+			logrus.Info("已为服务和浏览器关闭透明大页")
+		}
+	}
+
 	logrus.Infof("xiaohongshu-mcp version: %s", currentBuildIdentity().Version)
 
 	// 只用内置浏览器。启动时就备好，缺它直接退出，不拖到第一个请求才失败。
