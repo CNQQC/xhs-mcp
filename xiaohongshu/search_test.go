@@ -39,6 +39,18 @@ func TestCollectFilters(t *testing.T) {
 		require.Empty(t, pending)
 	})
 
+	t.Run("显式默认值使用普通搜索", func(t *testing.T) {
+		defaults := FilterOption{SortBy: "综合", NoteType: "不限", PublishTime: "不限", SearchScope: "不限", Location: "不限"}
+		pending, err := collectFilters([]FilterOption{defaults})
+		require.NoError(t, err)
+		require.Empty(t, pending)
+
+		defaults.SortBy = "最新"
+		pending, err = collectFilters([]FilterOption{defaults, {SortBy: "综合"}})
+		require.NoError(t, err)
+		require.Equal(t, []pendingFilter{{"排序依据", "最新"}, {"排序依据", "综合"}}, pending)
+	})
+
 	t.Run("非法取值在打开页面之前就报错", func(t *testing.T) {
 		_, err := collectFilters([]FilterOption{{NoteType: "不存在的类型"}})
 		require.Error(t, err)
@@ -79,11 +91,11 @@ func TestNoteTypeTabText(t *testing.T) {
 // 否则以后新增字段会被静默忽略。
 func TestFilterGroupsCoverFilterOption(t *testing.T) {
 	all := FilterOption{
-		SortBy:      "综合",
-		NoteType:    "不限",
-		PublishTime: "不限",
-		SearchScope: "不限",
-		Location:    "不限",
+		SortBy:      "最新",
+		NoteType:    "图文",
+		PublishTime: "一天内",
+		SearchScope: "已关注",
+		Location:    "同城",
 	}
 
 	pending, err := collectFilters([]FilterOption{all})
