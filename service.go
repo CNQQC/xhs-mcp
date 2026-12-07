@@ -20,6 +20,8 @@ import (
 
 // XiaohongshuService 小红书业务服务
 type XiaohongshuService struct {
+	feedBatches feedBatchPool
+
 	// scans 登录扫码和安全验证扫码共用的待扫码登记表。
 	//
 	// 两者是同一个形状的问题：发一张码、留一个浏览器等结果，所以共用 loginSessions

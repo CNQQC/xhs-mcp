@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-rod/rod"
 	"github.com/sirupsen/logrus"
 	xhserrors "github.com/xpzouying/xiaohongshu-mcp/errors"
 	"github.com/xpzouying/xiaohongshu-mcp/humanize"
@@ -15,9 +16,7 @@ import (
 
 // 批量获取笔记详情。
 //
-// 逐条调 get_feed_detail 时，每条都要单独起一整个 Chromium、占一张浏览器名额
-// （见 browser_lease.go），模型还得一轮轮地等。批量版只起一个浏览器、占一张名额，
-// 在里面同时开几个标签页抓，一次调用返回全部结果。
+// 重叠的批量请求共用一个 Chromium 和一组可复用的标签页。每批独立返回结果。
 
 const (
 	// feedBatchMax 单次最多几条。线上实测（2 核 / 1200MB，含等首屏评论）10 条要 57 秒，
@@ -45,33 +44,34 @@ type feedDetailResult struct {
 // GetFeedDetails 批量获取详情，结果与 targets 一一对应。只取首屏评论，不滚动加载。
 func (s *XiaohongshuService) GetFeedDetails(ctx context.Context, targets []refTarget, config xiaohongshu.FeedDetailConfig) []feedDetailResult {
 	started := time.Now()
-	b := newBrowser(ctx)
+	batch, shared, err := s.feedBatches.acquire(ctx, config.SkipComments, newBrowser)
+	if err != nil {
+		results := make([]feedDetailResult, len(targets))
+		for i := range results {
+			results[i].err = err
+		}
+		return results
+	}
 	browserReady := time.Now()
-	concurrency := feedBatchConcurrency
-	if config.SkipComments {
-		concurrency = contentBatchConcurrency()
-	}
+	concurrency := cap(batch.pages)
 	defer func() {
-		logrus.Infof("批量详情耗时: 笔记=%d 标签页上限=%d 浏览器排队及启动=%s 总计=%s 跳过评论=%t", len(targets), concurrency, browserReady.Sub(started), time.Since(started), config.SkipComments)
+		logrus.Infof("批量详情耗时: 笔记=%d 共用标签页上限=%d 复用浏览器=%t 浏览器准备=%s 总计=%s 跳过评论=%t 请求=%s",
+			len(targets), concurrency, shared, browserReady.Sub(started), time.Since(started), config.SkipComments, requestIDFromContext(ctx))
 	}()
-	defer b.Close()
-	// 名额占用上限：最坏每轮都卡满单页超时，另留 1 分钟收尾
-	rounds := (len(targets) + concurrency - 1) / concurrency
-	// 多轮共用一次首屏评论等待预算，给导航、提取正文和返回结果留出时间。
-	if !config.SkipComments && rounds > 1 {
-		config.FirstCommentsTimeout = xiaohongshu.DefaultFeedDetailConfig().FirstCommentsTimeout / time.Duration(rounds)
+	defer s.feedBatches.release(batch)
+	if !config.SkipComments {
+		// 保留原有的首屏评论等待预算，即使这一批共用的是单标签页浏览器。
+		rounds := (len(targets) + feedBatchConcurrency - 1) / feedBatchConcurrency
+		if rounds > 1 {
+			config.FirstCommentsTimeout = xiaohongshu.DefaultFeedDetailConfig().FirstCommentsTimeout / time.Duration(rounds)
+		}
 	}
-	b.limitHold(time.Duration(rounds)*xiaohongshu.FeedDetailTimeout(false) + time.Minute)
-
 	return fetchConcurrently(ctx, len(targets), concurrency,
 		func(ctx context.Context, i int) (*xiaohongshu.FeedDetailResponse, error) {
-			page := b.NewPage()
-			// 关页必须限时（closePage）。批量里更要紧：rod 的 Page.Close 持有整个浏览器的
-			// targetsLock，一个标签页关不掉，其余标签页的开页、关页都会被这把锁堵住。
-			defer closePage(page)
-
-			return xiaohongshu.NewFeedDetailAction(page).
-				GetFeedDetailWithConfig(ctx, targets[i].FeedID, targets[i].XsecToken, false, config)
+			return batch.withPage(ctx, func(page *rod.Page) (*xiaohongshu.FeedDetailResponse, error) {
+				return xiaohongshu.NewFeedDetailAction(page).
+					GetFeedDetailWithConfig(ctx, targets[i].FeedID, targets[i].XsecToken, false, config)
+			})
 		})
 }
 
