@@ -20,6 +20,8 @@ import (
 
 // XiaohongshuService 小红书业务服务
 type XiaohongshuService struct {
+	feedBatches feedBatchPool
+
 	// scans 登录扫码和安全验证扫码共用的待扫码登记表。
 	//
 	// 两者是同一个形状的问题：发一张码、留一个浏览器等结果，所以共用 loginSessions
@@ -124,7 +126,11 @@ type UserProfileResponse struct {
 func (s *XiaohongshuService) DeleteCookies(ctx context.Context) error {
 	cookiePath := cookies.GetCookiesFilePath()
 	cookieLoader := cookies.NewLoadCookie(cookiePath)
-	return cookieLoader.DeleteCookies()
+	if err := cookieLoader.DeleteCookies(); err != nil {
+		return err
+	}
+	s.feedBatches.invalidate()
+	return nil
 }
 
 // CheckLoginStatus 检查登录状态
@@ -256,6 +262,7 @@ func (s *XiaohongshuService) waitScanInBackground(
 				logrus.Errorf("扫码成功但保存 cookies 失败，会话 #%d: %v", seq, err)
 				return
 			}
+			s.feedBatches.invalidate()
 			logrus.Infof("扫码登录成功，cookies 已保存，会话 #%d", seq)
 			return
 		}

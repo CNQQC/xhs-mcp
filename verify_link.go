@@ -763,6 +763,7 @@ func (s *verifySession) saveVerified() {
 		return
 	}
 
+	s.svc.feedBatches.invalidate()
 	logrus.Infof("安全验证已通过，cookies 已保存，会话 #%d", s.seq)
 	s.link.finish(verifyStateVerified, verifyMsgVerified)
 }
