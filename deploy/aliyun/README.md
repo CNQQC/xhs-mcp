@@ -63,3 +63,16 @@ docker compose config --quiet && docker compose up -d --no-deps --pull never xia
 ```
 
 恢复后的 Nginx 不再 include 新 snippet，可保留它作为记录。回滚同样不涉及 cookies、二进制或原有鉴权配置；重建容器会使已发临时验证链接失效。
+
+## 小内存 VPS 的浏览器搜索卡顿
+
+在 Linux Compose 服务的 `environment` 中设置 `XHS_DISABLE_THP=1` 并重建该服务，可关闭 MCP 进程及其 Chromium 子进程的透明大页。默认沿用内核配置。在阿里云小内存实例上，搜索时曾观察到持续的磁盘读取和页面回收。可从 `/proc/<应用或浏览器 PID>/status` 核对 `THP_enabled` 为 0，再以原关键词验证返回条数和请求耗时。移除该变量并重建服务即可恢复默认行为。
+
+在阿里云这台机器上，即使保留上述进程设置，Chromium 可执行文件仍出现反复读盘。将 `browser-tmpfs.override.yml` 按 `docker-compose.override.yml` 的名字与 `stage-browser-tmpfs.sh` 一同放到 `/opt/xiaohongshu-mcp`，再验证 Compose 配置并重建小红书服务。
+
+```sh
+docker compose config --quiet
+docker compose up -d --no-deps --pull never xiaohongshu-mcp
+```
+
+启动脚本把约 460 MiB 的 Chromium 可执行文件复制到上限为 600 MiB 的容器 tmpfs，浏览器资源文件仍从镜像读取。预置失败时使用镜像原有缓存。用启动日志里的 `using browser binary: /run/xhs-cache/...` 确认生效，再通过已鉴权的公网 MCP 入口复测搜索和容器内存。停用时移除本次添加的 Compose 覆盖文件，再重建该服务。
