@@ -1,0 +1,7 @@
+services:
+  xiaohongshu-mcp:
+    tmpfs:
+      - /run/xhs-cache:rw,exec,nosuid,nodev,size=600m,mode=0755
+    volumes:
+      - ./stage-browser-tmpfs.sh:/usr/local/libexec/xhs-stage-browser:ro
+    command: ["/bin/sh", "/usr/local/libexec/xhs-stage-browser", "./app"]
