@@ -82,7 +82,7 @@ func (p *feedBatchPool) release(batch *feedBatchBrowser) {
 	p.mu.Lock()
 	batch.users--
 	last := batch.users == 0
-	if last {
+	if last && p.active == batch {
 		p.active = nil
 	}
 	p.mu.Unlock()
@@ -90,6 +90,14 @@ func (p *feedBatchPool) release(batch *feedBatchBrowser) {
 	if last && batch.browser != nil {
 		batch.browser.Close()
 	}
+}
+
+// Retire the current browser after a login change. In-flight batches can
+// finish with their existing session, and new batches load the new cookies.
+func (p *feedBatchPool) invalidate() {
+	p.mu.Lock()
+	p.active = nil
+	p.mu.Unlock()
 }
 
 func (b *feedBatchBrowser) withPage(ctx context.Context, read func(*rod.Page) (*xiaohongshu.FeedDetailResponse, error)) (*xiaohongshu.FeedDetailResponse, error) {

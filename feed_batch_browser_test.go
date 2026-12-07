@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -82,6 +84,33 @@ func TestFeedBatchPoolCanOpenAfterLaunchFails(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, shared)
 	pool.release(batch)
+}
+
+func TestDeleteCookiesPreventsNewBatchFromReusingLogin(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "cookies.json")
+	t.Setenv("COOKIES_PATH", path)
+	require.NoError(t, os.WriteFile(path, []byte("[]"), 0600))
+	s := &XiaohongshuService{}
+	launch := func(context.Context) *leasedBrowser {
+		return newLease(nil, func() {}, func() {}, time.Minute)
+	}
+	ctx := context.Background()
+	first, _, err := s.feedBatches.acquire(ctx, false, launch)
+	require.NoError(t, err)
+	require.NoError(t, s.DeleteCookies(ctx))
+
+	second, shared, err := s.feedBatches.acquire(ctx, false, launch)
+	require.NoError(t, err)
+	require.False(t, shared)
+	require.NotSame(t, first, second)
+	s.feedBatches.release(first)
+
+	third, shared, err := s.feedBatches.acquire(ctx, false, launch)
+	require.NoError(t, err)
+	require.True(t, shared)
+	require.Same(t, second, third)
+	s.feedBatches.release(third)
+	s.feedBatches.release(second)
 }
 
 func TestFeedBatchReusesSuccessfulTab(t *testing.T) {

@@ -126,7 +126,11 @@ type UserProfileResponse struct {
 func (s *XiaohongshuService) DeleteCookies(ctx context.Context) error {
 	cookiePath := cookies.GetCookiesFilePath()
 	cookieLoader := cookies.NewLoadCookie(cookiePath)
-	return cookieLoader.DeleteCookies()
+	if err := cookieLoader.DeleteCookies(); err != nil {
+		return err
+	}
+	s.feedBatches.invalidate()
+	return nil
 }
 
 // CheckLoginStatus 检查登录状态
@@ -258,6 +262,7 @@ func (s *XiaohongshuService) waitScanInBackground(
 				logrus.Errorf("扫码成功但保存 cookies 失败，会话 #%d: %v", seq, err)
 				return
 			}
+			s.feedBatches.invalidate()
 			logrus.Infof("扫码登录成功，cookies 已保存，会话 #%d", seq)
 			return
 		}
