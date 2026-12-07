@@ -7,7 +7,9 @@ import (
 	"strings"
 )
 
-const contentBatchHeadroom = 640 << 20
+// Keep this much memory available before opening the tabs. The browser has
+// already started, so memory.current includes its executable and base process.
+const contentBatchHeadroom = 384 << 20
 
 func contentBatchConcurrency() int {
 	return contentBatchWidth(os.DirFS("/"))
