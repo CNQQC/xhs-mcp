@@ -25,10 +25,10 @@ func TestBatchResearchPartialSuccessAndDedup(t *testing.T) {
 	s.refs.items[a] = entry
 	calls := 0
 	result := s.handleGetFeedDetailsWithFetch(context.Background(), FeedDetailsArgs{Refs: []string{a, "expired", b, duplicate, a}},
-		func(ctx context.Context, targets []refTarget, config xiaohongshu.FeedDetailConfig) []feedDetailResult {
+		func(ctx context.Context, targets []feedTarget, config xiaohongshu.FeedDetailConfig) []feedDetailResult {
 			calls++
 			require.Len(t, targets, 2)
-			assert.Equal(t, target, targets[0])
+			assert.Equal(t, feedTarget{FeedID: target.FeedID, XsecToken: target.XsecToken}, targets[0])
 			return []feedDetailResult{
 				{detail: &xiaohongshu.FeedDetailResponse{Note: xiaohongshu.FeedDetail{Title: "success"}, Comments: xiaohongshu.CommentList{List: []xiaohongshu.Comment{{ID: "comment", UserInfo: xiaohongshu.User{UserID: "author"}}}}}},
 				{err: context.DeadlineExceeded},
@@ -75,7 +75,9 @@ func TestBatchResearchInvalidFetchResults(t *testing.T) {
 			s := &AppServer{refs: newRefTable()}
 			ref := s.refs.put(refTarget{FeedID: "note", XsecToken: "token"})
 			result := s.handleGetFeedDetailsWithFetch(context.Background(), FeedDetailsArgs{Refs: []string{ref}},
-				func(context.Context, []refTarget, xiaohongshu.FeedDetailConfig) []feedDetailResult { return tc.results })
+				func(context.Context, []feedTarget, xiaohongshu.FeedDetailConfig) []feedDetailResult {
+					return tc.results
+				})
 			require.True(t, result.IsError)
 			var view noteBatchView
 			require.NoError(t, json.Unmarshal([]byte(result.Content[0].Text), &view))
@@ -89,7 +91,7 @@ func TestBatchOptionalCommentCoverage(t *testing.T) {
 	server := &AppServer{refs: newRefTable()}
 	ref := server.refs.put(refTarget{FeedID: "note", XsecToken: "tok"})
 	for _, skip := range []bool{false, true} {
-		result := server.handleGetFeedDetailsWithFetch(context.Background(), FeedDetailsArgs{Refs: []string{ref}, SkipComments: skip}, func(_ context.Context, _ []refTarget, config xiaohongshu.FeedDetailConfig) []feedDetailResult {
+		result := server.handleGetFeedDetailsWithFetch(context.Background(), FeedDetailsArgs{Refs: []string{ref}, SkipComments: skip}, func(_ context.Context, _ []feedTarget, config xiaohongshu.FeedDetailConfig) []feedDetailResult {
 			require.Equal(t, skip, config.SkipComments)
 			return []feedDetailResult{{detail: &xiaohongshu.FeedDetailResponse{Note: xiaohongshu.FeedDetail{Title: "body", InteractInfo: xiaohongshu.InteractInfo{CommentCount: "9"}}}}}
 		})

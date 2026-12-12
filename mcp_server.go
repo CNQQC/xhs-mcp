@@ -175,6 +175,8 @@ func withPanicRecovery[T any](
 ) func(context.Context, *mcp.CallToolRequest, T) (*mcp.CallToolResult, any, error) {
 
 	return func(ctx context.Context, req *mcp.CallToolRequest, args T) (result *mcp.CallToolResult, resp any, err error) {
+		ctx, cancel := bindReadCancellation(ctx, toolName)
+		defer cancel()
 		requestID := newMCPRequestID()
 		ctx = context.WithValue(ctx, mcpRequestIDKey{}, requestID)
 		logger := logrus.WithFields(logrus.Fields{"tool": toolName, "request_id": requestID})

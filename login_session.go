@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"sync"
 	"time"
 
@@ -72,23 +73,26 @@ func (l *loginSessions) start(cancel func(), released <-chan struct{}) uint64 {
 // 这就是标准的 acquire-before-release 自饿死。
 //
 // 必须等：只叫一声就走的话，「先还后取」这句话根本没兑现——调用方紧接着就去
-// acquireBrowserSlot，而对方还要十几秒才关得掉浏览器，这十几秒里两张票同时被
+// 申请新浏览器，而对方还要十几秒才关得掉浏览器，这十几秒里两张票同时被
 // 持有，全局浏览器并发掉到 0，任何 search_feeds / list_feeds 都只能排队。
-func (l *loginSessions) cancelPending() {
+func (l *loginSessions) cancelPending(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	l.mu.Lock()
 	prev := l.cur
 	l.cur = nil
 	l.mu.Unlock()
 
 	if prev == nil {
-		return
+		return nil
 	}
 
 	// 同 start：放到锁外调用，避免和对方 goroutine 的收尾相互等待
 	prev.cancel()
 
 	if prev.released == nil {
-		return
+		return nil
 	}
 
 	timer := time.NewTimer(scanReleaseTimeout)
@@ -96,9 +100,12 @@ func (l *loginSessions) cancelPending() {
 
 	select {
 	case <-prev.released:
+	case <-ctx.Done():
+		return ctx.Err()
 	case <-timer.C:
 		logrus.Warnf("等上一个待扫码会话还名额票超过 %s，不再等；这一轮可能短暂多占一张票", scanReleaseTimeout)
 	}
+	return ctx.Err()
 }
 
 // finish 会话自己结束时清理登记。仅当它仍是当前会话才清，

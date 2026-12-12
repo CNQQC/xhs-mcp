@@ -50,7 +50,7 @@ var (
 	verifyBeatCheckInterval = 2 * time.Second
 
 	// verifyBeatTimeout 心跳断多久就拆浏览器。页面一关就没人再拉 /state，
-	// 浏览器留着只是白占一张名额票（一共 2 张，见 browser_lease.go）。
+	// 空闲浏览器会占用整个服务共用的名额。
 	//
 	// 这个预算必须盖住「用户去扫码」这段必经动作，而不是只盖住「页面关掉了」：
 	// 单手机流程是截图 → 切到小红书 App → 扫一扫 → 相册选图 → 确认，iOS Safari
@@ -368,10 +368,10 @@ func (l *verifyLink) needsSession() bool {
 func (l *verifyLink) openSession(svc *XiaohongshuService) {
 	defer func() {
 		if r := recover(); r != nil {
-			// 名额排队超时和内置浏览器不可用都是 panic 出来的（见 browser_lease.go）。
+			// 浏览器驱动可能在启动或导航时 panic。
 			// 这是一条独立 goroutine，没有 gin.Recovery 兜着，不接住就是整个进程退出。
 			logrus.Errorf("准备验证会话失败: %v", r)
-			l.finish(verifyStateError, fmt.Sprintf("服务端准备二维码失败：%v；请重新取一条链接。", r))
+			l.finish(verifyStateError, "服务端准备二维码失败，请重新取一条链接。")
 		}
 	}()
 
@@ -763,6 +763,7 @@ func (s *verifySession) saveVerified() {
 		return
 	}
 
+	s.svc.feedBatches.invalidate()
 	logrus.Infof("安全验证已通过，cookies 已保存，会话 #%d", s.seq)
 	s.link.finish(verifyStateVerified, verifyMsgVerified)
 }
@@ -804,14 +805,14 @@ func (s *verifySession) stop() {
 		s.cancel()
 
 		// 票还回去了才关 released。写在 recover 之前（于是执行时排在它之后）：
-		// closeBrowser 就算 panic 了票也已经被 leasedBrowser.Close 的 defer 还掉，
+		// closeBrowser 就算 panic 了票也已经被 browserpool.Lease.Close 的 defer 还掉，
 		// 而等在 cancelPending 里的人必须被放行，不能白等满 scanReleaseTimeout。
 		defer close(s.released)
 
 		// headless_browser.Close 走的是 rod 的 MustClose：Chromium 自己先崩了的话
 		// 这一步是 panic 而不是 error。stop 有一个调用点是裸 goroutine
 		// （shutdown 里的 go sess.stop()），没有 gin.Recovery 兜着，漏出去就是整个
-		// 进程退出。名额票倒是不会丢——leasedBrowser.Close 用 defer 还票。
+		// 进程退出。名额票倒是不会丢——browserpool.Lease.Close 用 defer 还票。
 		defer func() {
 			if r := recover(); r != nil {
 				logrus.Errorf("关闭验证网页会话 #%d 的浏览器时出错: %v", s.seq, r)

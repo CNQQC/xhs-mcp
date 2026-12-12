@@ -1187,7 +1187,7 @@ copyright notice preserved verbatim.
 You are free to use, modify and distribute it, including for commercial purposes, as long as you keep
 the copyright notice and license file.
 
-**About MIT**: the files originally written for this repository (`wait.go`, `browser_lease.go`,
+**About MIT**: the files originally written for this repository (`wait.go`, `internal/browserpool/pool.go`,
 `subtitle.go`, `risk.go`, `verification.go`, `verify_link.go` and others — the full list is in
 [NOTICE](NOTICE)) are **additionally** offered under the [MIT license](LICENSE-MIT), so another
 project can lift a single file out cleanly. Used or distributed together with the rest of this
