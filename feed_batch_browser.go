@@ -2,48 +2,53 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"sync"
 
 	"github.com/go-rod/rod"
+	"github.com/sirupsen/logrus"
+	"github.com/xpzouying/xiaohongshu-mcp/internal/browserpool"
 	"github.com/xpzouying/xiaohongshu-mcp/xiaohongshu"
 )
 
-// feedBatchPool holds one browser lease for overlapping read-only batches.
-// The last batch closes the browser and returns the service-wide browser slot.
+// Overlapping read-only batches share a lease. The final user returns it.
+// Never wait for browser startup, shutdown or a free tab under mu.
 type feedBatchPool struct {
 	mu     sync.Mutex
 	active *feedBatchBrowser
 }
 
 type feedBatchBrowser struct {
-	users int // protected by feedBatchPool.mu
-	ready chan struct{}
+	users  int // protected by feedBatchPool.mu, including callers waiting for launch
+	cancel context.CancelFunc
+	ready  chan struct{}
 
 	// Written during launch and published by closing ready.
-	browser   *leasedBrowser
+	browser   *browserpool.Lease
 	pages     chan *rod.Page // nil entries reserve slots for tabs opened on demand
 	launchErr error
 }
 
-func (p *feedBatchPool) acquire(ctx context.Context, skipComments bool, launch func(context.Context) *leasedBrowser) (*feedBatchBrowser, bool, error) {
+type batchLaunch func(context.Context) (*browserpool.Lease, error)
+
+func (p *feedBatchPool) acquire(ctx context.Context, skipComments bool, launch batchLaunch) (*feedBatchBrowser, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
 
 	p.mu.Lock()
 	batch := p.active
-	shared := batch != nil
+	shared := batch != nil && batch.reusable()
 	if !shared {
-		batch = &feedBatchBrowser{ready: make(chan struct{})}
+		// Launch belongs to the group, not the first caller. Each caller
+		// still observes its own deadline, including while queued for a slot.
+		launchCtx, cancel := context.WithCancel(context.Background())
+		batch = &feedBatchBrowser{ready: make(chan struct{}), cancel: cancel}
 		p.active = batch
+		go batch.start(launchCtx, skipComments, launch)
 	}
 	batch.users++
 	p.mu.Unlock()
-
-	if !shared {
-		batch.start(ctx, skipComments, launch)
-	}
 
 	select {
 	case <-batch.ready:
@@ -59,15 +64,41 @@ func (p *feedBatchPool) acquire(ctx context.Context, skipComments bool, launch f
 	return nil, shared, batch.launchErr
 }
 
-func (b *feedBatchBrowser) start(ctx context.Context, skipComments bool, launch func(context.Context) *leasedBrowser) {
-	defer close(b.ready)
+// Join launches in progress, but never a failed launch or a reclaimed lease.
+func (b *feedBatchBrowser) reusable() bool {
+	select {
+	case <-b.ready:
+		if b.launchErr != nil {
+			return false
+		}
+		select {
+		case <-b.browser.Done():
+			return false
+		default:
+		}
+	default:
+	}
+	return true
+}
+
+func (b *feedBatchBrowser) start(ctx context.Context, skipComments bool, launch batchLaunch) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			b.launchErr = fmt.Errorf("启动批量详情浏览器: %v", recovered)
+			logrus.Errorf("启动批量详情浏览器失败: %v", recovered)
+			b.launchErr = errors.New("内部错误: 启动批量详情浏览器失败")
+		}
+		close(b.ready)
+		// The last caller may have left while the driver was still starting.
+		// Close is idempotent if release also observes ready.
+		if ctx.Err() != nil && b.browser != nil {
+			b.browser.Close()
 		}
 	}()
 
-	b.browser = launch(ctx)
+	b.browser, b.launchErr = launch(ctx)
+	if b.launchErr != nil {
+		return
+	}
 	width := feedBatchConcurrency
 	if skipComments {
 		width = contentBatchConcurrency()
@@ -87,13 +118,20 @@ func (p *feedBatchPool) release(batch *feedBatchBrowser) {
 	}
 	p.mu.Unlock()
 
-	if last && batch.browser != nil {
-		batch.browser.Close()
+	if !last {
+		return
+	}
+	batch.cancel()
+	select {
+	case <-batch.ready:
+		if batch.browser != nil {
+			batch.browser.Close()
+		}
+	default: // start closes the browser if it eventually comes up.
 	}
 }
 
-// Retire the current browser after a login change. In-flight batches can
-// finish with their existing session, and new batches load the new cookies.
+// 登录态变更只影响后来者，在途批次继续用原来的会话。
 func (p *feedBatchPool) invalidate() {
 	p.mu.Lock()
 	p.active = nil
@@ -104,6 +142,8 @@ func (b *feedBatchBrowser) withPage(ctx context.Context, read func(*rod.Page) (*
 	var page *rod.Page
 	select {
 	case page = <-b.pages:
+	case <-b.browser.Done():
+		return nil, browserpool.ErrClosed
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -111,17 +151,23 @@ func (b *feedBatchBrowser) withPage(ctx context.Context, read func(*rod.Page) (*
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if !b.reusable() {
+		return nil, browserpool.ErrClosed
+	}
 	if page == nil {
-		page = b.browser.NewPage()
+		var err error
+		page, err = b.browser.NewPage(ctx)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// A failed or canceled navigation can leave pending CDP requests in the tab.
 	// Recycle the slot with a fresh tab after errors or a panic.
 	reuse := false
 	defer func() {
 		if !reuse {
-			failedPage := page
+			browserpool.ClosePage(page)
 			page = nil
-			closePage(failedPage)
 		}
 	}()
 	detail, err := read(page)

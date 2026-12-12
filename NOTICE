@@ -35,6 +35,12 @@ Copyright 2026 CNQQC
     routes.go
     routes_test.go
     service.go
+    service_auth.go
+    service_feeds.go
+    service_interactions.go
+    service_notifications.go
+    service_publish.go
+    internal/browserpool/page.go
     types.go
     xiaohongshu/comment_feed.go
     xiaohongshu/feed_detail.go
@@ -64,10 +70,11 @@ Copyright 2026 CNQQC
     AGENTS.md
     feed_batch.go
     feed_batch_test.go
+    mcp_feed_batch.go
     mcp_image.go
     mcp_image_test.go
-    browser_lease.go
-    browser_lease_test.go
+    internal/browserpool/pool.go
+    internal/browserpool/pool_test.go
     mcp_handlers_test.go
     mcp_ref.go
     mcp_ref_test.go

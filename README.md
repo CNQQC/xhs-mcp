@@ -64,13 +64,25 @@ rod 的 `MustWaitLoad` / `MustWaitStable` / `MustWaitDOMStable` **自身不带�
 
 云端容器连续运行 3 天的对照：**59 次 panic → 0 次**。
 
-### 2. 浏览器并发闸门（此前全项目零并发控制）
+### 2. 服务分层与浏览器并发
 
-18 个 MCP 工具和 20 条 REST 端点共用一个 service 单例，每个业务方法独立 `newBrowser()`，
-net/http 一请求一 goroutine——**两个请求撞上就是两套完整 Chromium**，一起把容器推向 OOM。
-而 OOM 杀掉的是整个容器，不是那一个请求。
+REST 与 MCP 共享一个 `XiaohongshuService`。新增接口时，先决定页面需要存活多久，再选择对应的调用方式。
 
-实测（空闲基线 237MB）：
+| 代码位置 | 职责 |
+|---|---|
+| `handlers_api.go`、`mcp_handlers.go`、`mcp_feed_batch.go` | 处理各自的参数和响应。批量笔记的短引用解析、去重和顺序还原只在 MCP 层进行 |
+| `service.go`、`service_*.go` | 组装服务和浏览器工厂，按登录验证、笔记与主页、互动、发布、通知拆分业务 |
+| `internal/browserpool` | 管理整个进程的 Chromium 并发上限、等待取消、超时和资源回收 |
+| `feed_batch.go`、`feed_batch_browser.go` | 分配并行读取任务，共用只读批次的浏览器并回收标签页 |
+| `xiaohongshu/` | 在传入的页面上执行具体操作，解析页面数据 |
+
+**普通请求**使用 `browserpool.WithPage`，结束时关闭页面和浏览器。单条详情通过 `OpenPage` 缩短占用上限。
+
+**扫码**同样用 `OpenPage`，拿到二维码后把清理函数移交给后台会话。创建新会话前先等旧会话释放名额。
+
+**批量详情**通过 `Acquire` 申请一个浏览器。重叠批次共用最多两个标签页，低内存下正文模式可降到一个。每个请求独立取消，最后一个请求退出时取消排队或关闭浏览器。登录状态变化后，新批次重新加载 cookies。
+
+早期部署的空闲内存基线为 237 MB，各并发数的测量结果如下。
 
 | 并发 | 峰值内存 | 单请求耗时 | 吞吐 | 余量 |
 |---|---|---|---|---|
@@ -81,20 +93,14 @@ net/http 一请求一 goroutine——**两个请求撞上就是两套完整 Chro
 取 N=2：吞吐已达峰值 95%，3 只多 5%（2 核已在争抢 CPU）却让延迟翻倍、余量掉到 225MB，
 而评论多的详情页能轻松吃掉这点余量。`XHS_BROWSER_CONCURRENCY` 可覆盖，换机器要重新实测。
 
-实现是零侵入的：19 个调用点在 browser 上只用了 `Close()` 和 `NewPage()`（已逐个核对），
-于是让 `newBrowser()` 返回内嵌 `*headless_browser.Browser` 的 `leasedBrowser`——`NewPage`
-靠 Go 的方法提升透传，只有 `Close` 被拦下来归还名额，**19 个调用点一处都不用改**。
+排队最多 60 秒。客户端取消或到达自身期限时会提前退出，MCP 可区分 `CANCELLED`、`TIMEOUT` 和 `BROWSER_BUSY`。
+修改资源管理后运行 `go test -race ./...`。设置 `XHS_FIXTURE_CHROME` 为本地 Chrome 的可执行文件路径后，可用 `go test -tags integration -run '^TestBrowserPoolWithChrome$' ./internal/browserpool` 验证扫码页面移交和普通请求的资源释放。测试只打开本地页面。
 
 > **量容器内存只能读 cgroup 的 `memory.current`**（与 `docker stats` 一致），不能把
 > 多个 chrome 进程的 `ps` RSS 相加——后者会把进程间共享的二进制映射和 zygote 的 CoW 页
 > 重复计算，实测高估 88%（996MB vs 528MB），照那个数字算会误判成「并发上限只能是 1」。
 
-顺带修掉 `get_login_qrcode` 的浏览器泄漏：它是唯一一个浏览器要活过函数返回的方法，
-所以 `deferFunc` 是拿到结果**之后**才按分支挂上的。可 `FetchQrcodeImage` 内部的 `Must*`
-会 panic——那时 deferFunc 还没挂，整个浏览器进程组（约 300MB）永久泄漏，
-在 1200MB 的容器里漏两次就够触发一次 OOM。改成默认关闭 + 显式移交。
-
-**名额永不漏：看门狗兜底。** 2026-09-25 线上两张名额同时永久泄漏，服务停摆（协程栈实证）：
+**超时回收。** 2026-09-25 线上两张名额同时永久泄漏，服务停摆（协程栈实证）：
 一处卡在 `Mouse.Scroll`（rod 的 Mouse 绑在建页时的原始 page 上，走 `context.Background()`，
 外层 `page.Timeout` 对它无效，渲染进程不回就挂了 5 天），一处卡在裸的 `page.Close()`
 （等 `TargetDestroyed` 等不到，挂了几小时）。两处都在归还名额之前。修法：
@@ -1330,7 +1336,7 @@ npx mcporter list xiaohongshu-mcp
 
 你可以自由地使用、修改和分发本项目，包括用于商业用途，只需保留版权声明和许可证文件。
 
-**关于 MIT**：本仓库新增的原创文件（`wait.go`、`browser_lease.go`、`subtitle.go`、
+**关于 MIT**：本仓库新增的原创文件（`wait.go`、`internal/browserpool/pool.go`、`subtitle.go`、
 `risk.go`、`verification.go`、`verify_link.go` 等，完整清单见 [NOTICE](NOTICE)）
 在 Apache-2.0 之外**同时**以 [MIT](LICENSE-MIT) 授权，方便别的项目单独取用其中某个文件。
 但把它们与本仓库其余部分一并使用或分发时，整体仍受 Apache-2.0 约束——

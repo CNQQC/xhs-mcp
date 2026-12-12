@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -57,7 +58,8 @@ func TestFetchConcurrentlyRecoversPanic(t *testing.T) {
 		})
 
 	require.Error(t, results[0].err)
-	assert.Contains(t, results[0].err.Error(), "boom")
+	assert.NotContains(t, results[0].err.Error(), "boom")
+	assert.Equal(t, "INTERNAL_ERROR", classifyMCPError(results[0].err, "").Code)
 	assert.NoError(t, results[1].err)
 	assert.NotNil(t, results[1].detail)
 }
@@ -173,4 +175,12 @@ func TestToolStringListSchemas(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestBatchPanicPreservesDeadlineWithoutDriverText(t *testing.T) {
+	result := safeFetch(t.Context(), 0, func(context.Context, int) (*xiaohongshu.FeedDetailResponse, error) {
+		panic(fmt.Errorf("secret: %w", context.DeadlineExceeded))
+	})
+	require.ErrorIs(t, result.err, context.DeadlineExceeded)
+	require.NotContains(t, result.err.Error(), "secret")
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	xhserrors "github.com/xpzouying/xiaohongshu-mcp/errors"
+	"github.com/xpzouying/xiaohongshu-mcp/internal/browserpool"
 )
 
 // MCPError 是供调用方判断恢复动作的稳定错误契约；不复制原始异常或凭证。
@@ -49,6 +50,8 @@ func classifyMCPError(err error, legacyText string) *MCPError {
 		return newError("REF_EXPIRED", "ref 无效或已过期", false, "重新调用 search_feeds 或 list_feeds，使用返回的新 ref")
 	case errors.Is(err, xhserrors.ErrInvalidArgument):
 		return newError("INVALID_ARGUMENT", "请求参数缺失或无效", false, "根据工具参数说明修正参数后重新调用")
+	case errors.Is(err, browserpool.ErrBusy):
+		return newError("BROWSER_BUSY", "浏览器处理资源繁忙", true, "稍后重试，避免同时发起大量请求")
 	case errors.Is(err, context.Canceled):
 		return newError("CANCELLED", "请求已取消", false, "如仍需结果，发起新的请求；写操作应先检查是否已生效")
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, xhserrors.ErrSearchResultTimeout), errors.As(err, &timeout) && timeout.Timeout():
@@ -66,7 +69,7 @@ func classifyMCPError(err error, legacyText string) *MCPError {
 	case !strings.Contains(text, "可能") && (strings.Contains(text, "未登录") || strings.Contains(text, "请先登录") || strings.Contains(text, "登录已失效")):
 		return classifyMCPError(xhserrors.ErrLoginRequired, "")
 	case strings.Contains(text, "浏览器繁忙"):
-		return newError("BROWSER_BUSY", "浏览器处理资源繁忙", true, "稍后重试，避免同时发起大量请求")
+		return classifyMCPError(browserpool.ErrBusy, "")
 	case strings.Contains(text, "context deadline exceeded"), strings.Contains(text, "timeout"), strings.Contains(text, "超时"):
 		return classifyMCPError(context.DeadlineExceeded, "")
 	case strings.Contains(text, "内部错误"), strings.Contains(text, "序列化失败"):
