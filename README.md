@@ -93,7 +93,7 @@ REST 与 MCP 共享一个 `XiaohongshuService`。新增接口时，先决定页�
 取 N=2：吞吐已达峰值 95%，3 只多 5%（2 核已在争抢 CPU）却让延迟翻倍、余量掉到 225MB，
 而评论多的详情页能轻松吃掉这点余量。`XHS_BROWSER_CONCURRENCY` 可覆盖，换机器要重新实测。
 
-排队最多 60 秒。客户端取消或到达自身期限时会提前退出，MCP 可区分 `CANCELLED`、`TIMEOUT` 和 `BROWSER_BUSY`。
+排队最多 60 秒。无状态 MCP 的搜索、笔记详情等只读请求在 HTTP 连接断开时会取消等待。发布、评论、扫码和会改变已读状态的通知列表沿用原来的生命周期。MCP 可区分 `CANCELLED`、`TIMEOUT` 和 `BROWSER_BUSY`。
 修改资源管理后运行 `go test -race ./...`。设置 `XHS_FIXTURE_CHROME` 为本地 Chrome 的可执行文件路径后，可用 `go test -tags integration -run '^TestBrowserPoolWithChrome$' ./internal/browserpool` 验证扫码页面移交和普通请求的资源释放。测试只打开本地页面。
 
 > **量容器内存只能读 cgroup 的 `memory.current`**（与 `docker stats` 一致），不能把

@@ -45,8 +45,9 @@ func setupRoutes(appServer *AppServer) *gin.Engine {
 	protected := router.Group("")
 	protected.Use(authMiddleware(appServer.authToken))
 
-	protected.Any("/mcp", gin.WrapH(mcpHandler))
-	protected.Any("/mcp/*path", gin.WrapH(mcpHandler))
+	serveMCP := gin.WrapH(statelessMCPHandler(mcpHandler))
+	protected.Any("/mcp", serveMCP)
+	protected.Any("/mcp/*path", serveMCP)
 
 	// API 路由组
 	api := protected.Group("/api/v1")
